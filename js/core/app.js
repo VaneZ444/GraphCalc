@@ -7,12 +7,40 @@ import { evaluateEdges } from './analysis.js';
 import { MODULES, getModule } from '../modules/index.js';
 import { TIMELINE, CANVAS, FORMULATION_T } from '../config.js';
 import { clamp } from '../util/format.js';
-import { incrementalRigidLayout, fitToCanvas } from './layout.js';
+import { incrementalRigidLayout } from './layout.js';
+
+/**
+ * Natural sort key for node labels. Produces a string so that
+ *   A  <  B  <  …  <  Z  <  N27  <  N28  <  …  <  Ys1  <  Ys2  <  …
+ */
+function labelSortKey(label) {
+  if (label.length === 1) {
+    const code = label.charCodeAt(0);
+    if (code >= 65 && code <= 90) return String(code - 65).padStart(10, '0');
+  }
+
+  const nm = /^N(\d+)$/.exec(label);
+  if (nm) return String(parseInt(nm[1], 10)).padStart(10, '0');
+
+  const gm = /^([A-Za-z]+)(\d+)(?:_(\d+))?$/.exec(label);
+  if (gm) {
+    const prefix = gm[1];
+    const n1 = parseInt(gm[2], 10);
+    const n2 = gm[3] ? parseInt(gm[3], 10) : 0;
+    return prefix
+      + String(n1).padStart(8, '0')
+      + String(n2).padStart(8, '0');
+  }
+
+  return 'zzzz' + label;
+}
 
 export class App extends Emitter {
   constructor() {
     super();
     this.nodeRadius = 14;
+    this.spreadStrength = 1.5;
+    this.allowRotation = true;
     this.graphSet = new GraphSet();
     this.components = [];
     this.unifiedGraph = new Graph();
@@ -80,6 +108,7 @@ export class App extends Emitter {
     const progress = (t - TIMELINE.min) / span;
     return Math.min(N - 1, Math.floor(progress * N));
   }
+
   computeFormulationSteps() {
     const preview = this.sourcePreviewGraph();
     const origin = this._previewOrigin;
@@ -103,24 +132,15 @@ export class App extends Emitter {
     const sharedLabels = [...byLabel.entries()]
       .filter(([, ids]) => ids.length >= 2)
       .map(([label]) => label)
-      .sort();
+      .sort((a, b) => {
+        const ka = labelSortKey(a);
+        const kb = labelSortKey(b);
+        return ka < kb ? -1 : ka > kb ? 1 : 0;
+      });
 
     return { preview, origin, byLabel, sharedLabels, pvBySource };
   }
 
-  /**
-   * Build the graph for formulation step `stepIndex`.
-   *
-   *   step < N   → centroid-based merge: nodes that share an already-applied
-   *                label collapse to the centroid of their source instances.
-   *                This makes the progressive "merge" visible.
-   *
-   *   step >= N  → the final, properly-laid-out merged graph produced by
-   *                combineComponents(). Components are spread across the
-   *                canvas in a grid; nodes within a component are laid out
-   *                in a circle inside that cell. This is what fixes the
-   *                "everything piles up in the middle" problem.
-   */
   buildGraphAtStep(stepIndex) {
     if (!this._stepCache) this._stepCache = new Map();
     if (this._stepCache.has(stepIndex)) return this._stepCache.get(stepIndex);
@@ -129,7 +149,6 @@ export class App extends Emitter {
     const { preview, origin, byLabel, sharedLabels, pvBySource } = this._formulation;
     const appliedLabels = new Set(sharedLabels.slice(0, stepIndex));
 
-    // 1. Топология: группируем preview-инстансы по merge-классам
     const classKey = new Map();
     const classMembers = new Map();
     for (const pvNode of preview.nodes) {
@@ -173,7 +192,6 @@ export class App extends Emitter {
       for (const pvId of members) pvToGraphNode.set(pvId, newNode.id);
     }
 
-    // 2. Рёбра
     const reverseOrigin = new Map();
     for (const [pvId, o] of origin) {
       reverseOrigin.set(`${o.sourceIndex}:${o.sourceNodeId}`, pvId);
@@ -197,25 +215,26 @@ export class App extends Emitter {
       }
     }
 
-  // 3. Layout
-  if (stepIndex === 0) {
-    for (const node of graph.nodes) {
-      const pv = nodePrimaryPreview.get(node.id);
-      if (pv) { node.x = pv.x; node.y = pv.y; }
+    if (stepIndex === 0) {
+      for (const node of graph.nodes) {
+        const pv = nodePrimaryPreview.get(node.id);
+        if (pv) { node.x = pv.x; node.y = pv.y; }
+      }
+    } else {
+      incrementalRigidLayout(graph, {
+        preview, pvBySource, pvToGraphNode,
+        nodePrimaryPreview, graphSet: this.graphSet,
+        appliedLabels, canvas: CANVAS,
+        nodeRadius: this.nodeRadius,
+        spreadStrength: this.spreadStrength,
+        allowRotation: this.allowRotation,
+      });
     }
-  } else {
-    incrementalRigidLayout(graph, {
-      preview, pvBySource, pvToGraphNode,
-      nodePrimaryPreview, graphSet: this.graphSet,
-      appliedLabels, canvas: CANVAS,
-      nodeRadius: this.nodeRadius,
-    });
-  }
 
-  const result = { graph, nodeSources };
-  this._stepCache.set(stepIndex, result);
-  return result;
-}
+    const result = { graph, nodeSources };
+    this._stepCache.set(stepIndex, result);
+    return result;
+  }
 
   setGraphSet(set) {
     this.graphSet = set;
@@ -230,15 +249,10 @@ export class App extends Emitter {
 
   formulate({ preserveSelection = false } = {}) {
     this.components = this.graphSet.formulate();
-
     this.invalidatePreview();
     this._stepCache = new Map();
-
     this._formulation = this.computeFormulationSteps();
 
-    // Раньше здесь был combineComponents(...) — это давало прыжок
-    // при t=0. Теперь финальный граф = последний шаг формулировки,
-    // переход бесшовный.
     const N = this.getTotalSteps();
     this.unifiedGraph = this.buildGraphAtStep(N).graph;
 
@@ -274,8 +288,6 @@ export class App extends Emitter {
     this.recompute();
   }
 
-  /* --------------------------------------------------- source editing */
-
   editSource(index) {
     if (index !== null && (index < 0 || index >= this.graphSet.size)) index = null;
     this.editingSourceIndex = index;
@@ -289,20 +301,16 @@ export class App extends Emitter {
   addSource(initialNode = null) {
     const g = new Graph();
     let newNode = null;
-
     if (initialNode) {
-      const label = this.graphSet.nextUnusedLabel();
+      const label = this.graphSet.nextUnusedLabel?.() || g.nextLabel();
       newNode = g.addNode(initialNode.x, initialNode.y, label);
     }
-
     const n = this.graphSet.size + 1;
     this.graphSet.add(g, `Graph ${n}`);
-
     this.editingSourceIndex = this.graphSet.size - 1;
     this.selection = newNode ? { kind: 'node', id: newNode.id } : null;
     this.pendingFrom = null;
     this.startNodeId = null;
-
     this.formulate({ preserveSelection: true });
   }
 
@@ -329,13 +337,8 @@ export class App extends Emitter {
     if (index < 0 || index >= this.graphSet.size) return;
     const id = this.graphSet.graphs[index].id;
     this.graphSet.remove(id);
-
-    if (this.editingSourceIndex === index) {
-      this.editingSourceIndex = null;
-    } else if (this.editingSourceIndex !== null && this.editingSourceIndex > index) {
-      this.editingSourceIndex--;
-    }
-
+    if (this.editingSourceIndex === index) this.editingSourceIndex = null;
+    else if (this.editingSourceIndex !== null && this.editingSourceIndex > index) this.editingSourceIndex--;
     this.selection = null;
     this.startNodeId = null;
     this.pendingFrom = null;
@@ -352,17 +355,14 @@ export class App extends Emitter {
   setTime(value, { recompute = true } = {}) {
     const next = clamp(value, TIMELINE.min, TIMELINE.max);
     if (next === this.t) return;
-
     const wasBelow = this.t < FORMULATION_T;
     this.t = next;
-
     if (wasBelow && next >= FORMULATION_T && this.editingSourceIndex !== null) {
       this.editingSourceIndex = null;
       this.selection = null;
       this.pendingFrom = null;
       this.emit('selection', null);
     }
-
     if (recompute) this.recompute();
     else this.emit('transport');
   }
@@ -393,7 +393,6 @@ export class App extends Emitter {
   advance(dt) {
     if (!this.playing) return;
     let next = this.t + dt * this.speed * TIMELINE.rate;
-
     if (next >= TIMELINE.max) {
       if (this.loop) {
         const span = TIMELINE.max - TIMELINE.min;
@@ -404,41 +403,61 @@ export class App extends Emitter {
         this.emit('transport');
       }
     }
-
     const wasBelow = this.t < FORMULATION_T;
     this.t = next;
-
     if (wasBelow && next >= FORMULATION_T && this.editingSourceIndex !== null) {
       this.editingSourceIndex = null;
       this.selection = null;
       this.pendingFrom = null;
       this.emit('selection', null);
     }
-
     this.recompute();
   }
 
   /* -------------------------------------------------------------- tabs */
 
-    setTab(id) {
+  setTab(id) {
     if (id === this.tab) return;
     this.tab = id;
-    this.recompute();       // сначала обновляем app.result под новый модуль
-    this.emit('tab', id);   // потом уведомляем слушателей (controls + output)
+    this.recompute();
+    this.emit('tab', id);
   }
   get activeModule() { return getModule(this.tab); }
 
   /* ----------------------------------------------------------- editing */
+
   setTool(tool) {
     this.tool = tool;
     this.pendingFrom = null;
     this.emit('tool', tool);
     this.recompute();
   }
+
   setNodeRadius(r) {
-    this.nodeRadius = r;
+    const clamped = Math.max(6, Math.min(48, r));
+    if (clamped === this.nodeRadius) return;
+    this.nodeRadius = clamped;
     this.emit('change');
   }
+
+  setSpreadStrength(v) {
+    const clamped = Math.max(0.5, Math.min(4, v));
+    if (Math.abs(clamped - this.spreadStrength) < 0.01) return;
+    this.spreadStrength = clamped;
+
+    this._stepCache = new Map();
+    const N = this.getTotalSteps();
+    this.unifiedGraph = this.buildGraphAtStep(N).graph;
+    this.recompute();
+  }
+
+  setAllowRotation(v) {
+    const next = !!v;
+    if (next === this.allowRotation) return;
+    this.allowRotation = next;
+    this.formulate({ preserveSelection: true });
+  }
+
   select(selection) {
     this.selection = selection;
     this.emit('selection', selection);
@@ -455,7 +474,6 @@ export class App extends Emitter {
   validateReferences() {
     const g = this.getEditGraph();
     if (!g) return;
-
     const valid = {
       node: id => !!g.node(id),
       edge: id => !!g.edge(id),
@@ -518,7 +536,6 @@ export class App extends Emitter {
   #composeView(result) {
     const nodes = new Map();
     const edges = new Map();
-
     for (const node of this.unifiedGraph.nodes) {
       nodes.set(node.id, [...(result.nodes?.get(node.id) || [])]);
       if (node.id === this.startNodeId) nodes.get(node.id).push('is-start');
@@ -528,39 +545,30 @@ export class App extends Emitter {
       const st = this.edgeStates.get(edge.id);
       if (!st || !st.active) edges.get(edge.id).push('is-inactive');
     }
-
     if (this.editingSourceIndex === null) {
       if (this.selection?.kind === 'node') nodes.get(this.selection.id)?.push('is-selected');
       if (this.selection?.kind === 'edge') edges.get(this.selection.id)?.push('is-selected');
       if (this.pendingFrom !== null) nodes.get(this.pendingFrom)?.push('is-pending');
     }
-
     return { nodes, edges };
   }
 
   #composeSourceView(sourceGraph, edgeStates) {
     const nodes = new Map();
     const edges = new Map();
-
     for (const node of sourceGraph.nodes) {
       const tokens = [];
-      if (this.selection?.kind === 'node' && this.selection.id === node.id) {
-        tokens.push('is-selected');
-      }
+      if (this.selection?.kind === 'node' && this.selection.id === node.id) tokens.push('is-selected');
       if (this.pendingFrom === node.id) tokens.push('is-pending');
       nodes.set(node.id, tokens);
     }
-
     for (const edge of sourceGraph.edges) {
       const tokens = [];
       const st = edgeStates.get(edge.id);
       if (!st || !st.active) tokens.push('is-inactive');
-      if (this.selection?.kind === 'edge' && this.selection.id === edge.id) {
-        tokens.push('is-selected');
-      }
+      if (this.selection?.kind === 'edge' && this.selection.id === edge.id) tokens.push('is-selected');
       edges.set(edge.id, tokens);
     }
-
     return { nodes, edges };
   }
 
@@ -569,7 +577,6 @@ export class App extends Emitter {
   renderModel() {
     const nodeRadius = this.nodeRadius;
 
-    // 1) Source editor
     if (this.editingSourceIndex !== null) {
       const sourceGraph = this.getEditGraph();
       if (sourceGraph) {
@@ -587,7 +594,6 @@ export class App extends Emitter {
       }
     }
 
-    // 2) Formulation
     if (this.t < FORMULATION_T) {
       const step = this.stepForTime(this.t);
       const { graph, nodeSources } = this.buildGraphAtStep(step);
@@ -613,7 +619,6 @@ export class App extends Emitter {
       };
     }
 
-    // 3) Merged
     this._renderedSources = null;
     return {
       graph: this.unifiedGraph,
@@ -638,35 +643,31 @@ export class App extends Emitter {
       return preview;
     }
 
-    // --- компактная сетка в центральных 70% канваса ---
-    const regionW = CANVAS.width * 0.7;
-    const regionH = CANVAS.height * 0.7;
-    const offsetX = (CANVAS.width - regionW) / 2;
-    const offsetY = (CANVAS.height - regionH) / 2;
+    const N = graphs.length;
+    const cols = Math.ceil(Math.sqrt(N));
+    const rows = Math.ceil(N / cols);
+    const cellSize = CANVAS.previewCell || 240;
 
-    const cols = Math.ceil(Math.sqrt(graphs.length));
-    const rows = Math.ceil(graphs.length / cols);
-    const cellW = regionW / cols;
-    const cellH = regionH / rows;
+    const regionW = cols * cellSize;
+    const regionH = rows * cellSize;
+    const offsetX = CANVAS.width / 2 - regionW / 2;
+    const offsetY = CANVAS.height / 2 - regionH / 2;
 
-    // --- ячейки, сортированные center-out ---
-    const gridCx = offsetX + regionW / 2;
-    const gridCy = offsetY + regionH / 2;
+    const gridCx = CANVAS.width / 2;
+    const gridCy = CANVAS.height / 2;
     const cells = [];
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
-        const cx = offsetX + c * cellW + cellW / 2;
-        const cy = offsetY + r * cellH + cellH / 2;
+        const cx = offsetX + c * cellSize + cellSize / 2;
+        const cy = offsetY + r * cellSize + cellSize / 2;
         cells.push({ cx, cy, d: Math.hypot(cx - gridCx, cy - gridCy) });
       }
     }
     cells.sort((a, b) => a.d - b.d);
 
-    // --- крупные графы → в центр ---
     const indexed = graphs.map((g, i) => ({ g, i, size: g.graph.nodes.length }));
     indexed.sort((a, b) => b.size - a.size || a.i - b.i);
 
-    // --- общий масштаб: самый большой граф должен влезть в ячейку ---
     let maxSize = 1;
     for (const entry of graphs) {
       const ns = entry.graph.nodes;
@@ -680,12 +681,11 @@ export class App extends Emitter {
     }
     const pad = 32;
     const scale = Math.min(
-      (cellW - pad * 2) / maxSize,
-      (cellH - pad * 2) / maxSize,
+      (cellSize - pad * 2) / maxSize,
+      (cellSize - pad * 2) / maxSize,
       1,
     );
 
-    // --- размещаем каждый граф, СОХРАНЯЯ его форму из source ---
     indexed.forEach((item, rank) => {
       const cell = cells[rank];
       if (!cell) return;
@@ -694,7 +694,6 @@ export class App extends Emitter {
       const ns = entry.graph.nodes;
       if (ns.length === 0) return;
 
-      // Bounding box этого графа по РЕАЛЬНЫМ позициям пользователя
       let gMinX = Infinity, gMinY = Infinity, gMaxX = -Infinity, gMaxY = -Infinity;
       for (const n of ns) {
         gMinX = Math.min(gMinX, n.x); gMinY = Math.min(gMinY, n.y);
@@ -705,7 +704,6 @@ export class App extends Emitter {
 
       const localMap = new Map();
       for (const node of ns) {
-        // РЕАЛЬНАЯ позиция пользователя, отцентрованная и отмасштабированная
         const x = cell.cx + (node.x - gCx) * scale;
         const y = cell.cy + (node.y - gCy) * scale;
         const un = preview.addNode(x, y, node.label);

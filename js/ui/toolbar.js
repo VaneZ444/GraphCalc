@@ -36,13 +36,13 @@ export function createToolbar(app, host) {
   app.on('tool', sync);
   sync();
 
-  /* --- Node radius slider ------------------------------------------- */
+  /* --- Node radius ---------------------------------------------- */
 
   const radiusValue  = h('span', { class: 'field-value' }, String(app.nodeRadius));
   const radiusLabel  = h('label', { class: 'field-label' }, 'Node radius ', radiusValue);
   const radiusSlider = h('input', {
     type: 'range',
-    min: 8,
+    min: 4,
     max: 32,
     step: 1,
     value: app.nodeRadius,
@@ -53,12 +53,62 @@ export function createToolbar(app, host) {
     },
   });
 
+  /* --- Spread --------------------------------------------------- */
+
+  const spreadValue  = h('span', { class: 'field-value' }, app.spreadStrength.toFixed(1));
+  const spreadLabel  = h('label', { class: 'field-label' }, 'Spread ', spreadValue);
+
+  let spreadTimer = null;
+  const spreadSlider = h('input', {
+    type: 'range',
+    min: 0.5,
+    max: 8,
+    step: 0.1,
+    value: app.spreadStrength,
+    oninput: event => {
+      const v = parseFloat(event.target.value);
+      spreadValue.textContent = v.toFixed(1);
+      if (spreadTimer) clearTimeout(spreadTimer);
+      spreadTimer = setTimeout(() => {
+        spreadTimer = null;
+        app.setSpreadStrength(v);
+      }, 120);
+    },
+  });
+
+  /* --- Allow rotation ------------------------------------------- */
+
+  const rotateCheck = h('input', {
+    type: 'checkbox',
+    onchange: event => app.setAllowRotation(event.target.checked),
+  });
+  rotateCheck.checked = !!app.allowRotation;
+
+  /* --- Mount ---------------------------------------------------- */
+
   host.append(
     h('div', { class: 'tool-group' }, ...buttons),
     hint,
     h('div', { class: 'stack', style: { marginTop: '14px' } },
       radiusLabel,
       radiusSlider,
+    ),
+    h('div', { class: 'stack', style: { marginTop: '12px' } },
+      spreadLabel,
+      spreadSlider,
+      h('p', { class: 'hint', style: { marginTop: '4px' } },
+        'Scales the minimum separation between overlapping nodes. ' +
+        'Has no effect on the initial layout (step 0). ' +
+        'Increase when a merged graph is dense.'),
+    ),
+    h('div', { class: 'stack', style: { marginTop: '12px' } },
+      h('label', { class: 'checkbox', style: { marginTop: 0 } },
+        rotateCheck,
+        h('span', {}, 'Allow rotation when joining'),
+      ),
+      h('p', { class: 'hint', style: { marginTop: '4px' } },
+        'When enabled, subgraphs may rotate to avoid crossing edges. ' +
+        'Disable for strictly translation-only joins.'),
     ),
   );
 

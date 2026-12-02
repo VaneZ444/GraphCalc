@@ -5,6 +5,7 @@ export const CANVAS = {
   height: 640,
   margin: 46,
   nodeRadius: 18,
+  previewCell: 240,
 };
 
 export const TIMELINE = {

@@ -16,7 +16,7 @@ import { generateGraphSet } from './generators/randomGraph.js';
 /* ------------------------------------------------------------------ setup */
 
 const app = new App();
-
+window.__app = app;  
 const renderer = createRenderer('svg');
 renderer.mount(document.getElementById('canvas-host'));
 attachGraphController(app, renderer);
@@ -50,23 +50,25 @@ document.getElementById('vp-reset')    .addEventListener('click', () => renderer
 let lastPhase = null;
 let lastSourceIdx = null;
 let lastStep = null;
+let lastSpread = app.spreadStrength;
 
 app.on('change', () => {
   const model = app.renderModel();
   const phase = model.phase;
   const sourceIdx = app.editingSourceIndex;
   const step = model.step ?? null;
+  const spread = app.spreadStrength;
+  const spreadChanged = spread !== lastSpread;
+  lastSpread = spread;
 
   renderer.render(model);
 
-  // Auto-fit when the *target* changes (not when stepping through formulation).
-  if (phase !== lastPhase || sourceIdx !== lastSourceIdx) {
+  if (spreadChanged || phase !== lastPhase || sourceIdx !== lastSourceIdx) {
     renderer.fitToContent();
     lastPhase = phase;
     lastSourceIdx = sourceIdx;
     lastStep = step;
   } else if (phase === 'formulating' && step !== lastStep) {
-    // Stepping through formulation: re-fit so the merged node is visible.
     renderer.fitToContent();
     lastStep = step;
   }
@@ -126,12 +128,14 @@ requestAnimationFrame(frame);
 /* --------------------------------------------------------------- bootstrap */
 
 app.setGraphSet(generateGraphSet({
-  count: 6,
-  nodesPerGraph: 4,
+  count: 50,
+  minNodes: 2,
+  maxNodes: 6,
   edgeProbability: 0.5,
-  namePoolSize: 8,
+  namePoolSize: 10,
   seed: 7,
   conditions: true,
+  types: ['random', 'tree'],
 }));
 
 app.setTime(5);

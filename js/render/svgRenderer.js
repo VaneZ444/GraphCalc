@@ -19,7 +19,7 @@ export class SVGRenderer extends Renderer {
     this.panState = null;
     this.model = null;
 
-    this._viewport = { x: 0, y: 0, w: CANVAS.width, h: CANVAS.height };
+    this._viewport = { x: -1000, y: -600, w: 3000, h: 2000 };
   }
 
   /* ------------------------------------------------------------- lifecycle */

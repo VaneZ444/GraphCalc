@@ -78,26 +78,57 @@
     <h3>Random graph set generator</h3>
 
     <label class="field-label" for="gen-count">
-      Number of graphs <span class="field-value" id="gen-count-value">6</span>
+      Number of graphs <span class="field-value" id="gen-count-value">30</span>
     </label>
-    <input type="range" id="gen-count" min="1" max="200" value="6">
+    <input type="range" id="gen-count" min="1" max="200" value="30">
 
-    <label class="field-label" for="gen-nodes">
-      Nodes per graph <span class="field-value" id="gen-nodes-value">4</span>
+    <label class="field-label" for="gen-min-nodes">
+      Min nodes / graph <span class="field-value" id="gen-min-nodes-value">2</span>
     </label>
-    <input type="range" id="gen-nodes" min="2" max="12" value="4">
+    <input type="range" id="gen-min-nodes" min="1" max="12" value="2">
+
+    <label class="field-label" for="gen-max-nodes">
+      Max nodes / graph <span class="field-value" id="gen-max-nodes-value">6</span>
+    </label>
+    <input type="range" id="gen-max-nodes" min="2" max="20" value="6">
 
     <label class="field-label" for="gen-names">
-      Shared name pool <span class="field-value" id="gen-names-value">8</span>
+      Shared name pool <span class="field-value" id="gen-names-value">10</span>
     </label>
-    <input type="range" id="gen-names" min="2" max="26" value="8">
+    <input type="range" id="gen-names" min="2" max="300" value="10">
 
     <label class="field-label" for="gen-density">
       Link probability <span class="field-value" id="gen-density-value">0.50</span>
     </label>
     <input type="range" id="gen-density" min="0.05" max="0.9" step="0.05" value="0.5">
 
-    <label class="field-label" for="gen-seed">Seed</label>
+    <label class="field-label">Graph types</label>
+    <label class="checkbox" style="margin-top: 2px;">
+      <input type="checkbox" id="gen-type-random" checked>
+      <span>Random graphs</span>
+    </label>
+    <label class="checkbox" style="margin-top: 4px;">
+      <input type="checkbox" id="gen-type-tree" checked>
+      <span>Tree graphs (connected, no cycles)</span>
+    </label>
+    <label class="checkbox" style="margin-top: 10px;">
+      <input type="checkbox" id="gen-tree-mode">
+      <span>Predetermined tree chains (50 subtrees → 2 merged trees)</span>
+    </label>
+    <p class="hint" style="margin-top: 4px;">
+      Ignores the sliders above. Generates two parallel chains of 25 subtrees
+      each, guaranteed to merge into two clean trees without crossings.
+    </p>
+    <label class="checkbox" style="margin-top: 6px;">
+      <input type="checkbox" id="gen-zigzag-mode">
+      <span>Predetermined zigzag trees (50 subtrees → 2 zigzag chains)</span>
+    </label>
+    <p class="hint" style="margin-top: 4px;">
+      Generates two parallel chains of 25 small /\\ trees (3–6 nodes each),
+      guaranteed to merge into two clean horizontal peaks without crossings.
+    </p>
+
+    <label class="field-label" for="gen-seed" style="margin-top: 12px;">Seed</label>
     <input type="number" id="gen-seed" class="field" value="1337">
 
     <label class="checkbox">
